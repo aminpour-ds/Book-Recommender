@@ -1,0 +1,52 @@
+# Job to train and evaluate the models on the cluster
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: book-recommender-train
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+
+      # run on the same node as dsw-deployment, because dsw-pvc can only be used on one node
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app: dsw-deployment
+              topologyKey: kubernetes.io/hostname
+
+      containers:
+        - name: book-recommender
+          image: miam7692/book-recommender:latest
+          imagePullPolicy: Always
+          securityContext:
+            runAsUser: 0
+          resources:
+            requests:
+              cpu: "1"
+              memory: 4Gi
+            limits:
+              cpu: "2"
+              memory: 8Gi
+          # data and results are saved on the storage in /storage/book-recommender
+          volumeMounts:
+            - name: storage
+              mountPath: /app/data
+              subPath: book-recommender/data
+            - name: storage
+              mountPath: /app/models
+              subPath: book-recommender/models
+            - name: storage
+              mountPath: /app/reports
+              subPath: book-recommender/reports
+            - name: storage
+              mountPath: /app/wandb
+              subPath: book-recommender/wandb
+
+      volumes:
+        - name: storage
+          persistentVolumeClaim:
+            claimName: dsw-pvc

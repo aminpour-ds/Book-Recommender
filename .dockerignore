@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.git/
+.tours/
+notebooks/
+k8s/
+data/
+models/
+reports/
+wandb/
+.env
+*.md

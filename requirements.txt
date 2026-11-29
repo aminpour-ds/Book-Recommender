@@ -10,5 +10,7 @@ uvicorn[standard]
 requests
 streamlit
 Pillow
+# Charts
+matplotlib
 ranx
 wandb
