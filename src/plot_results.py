@@ -60,9 +60,22 @@ def plot_user_coverage(coverage):
     plt.close()
 
 
+def plot_training_loss(history):
+    """Line chart: collaborative filtering training loss per epoch (should go down)."""
+    fig, ax = plt.subplots(figsize=(7, 4))
+    ax.plot(history["epoch"], history["train_loss"], marker="o")
+    ax.set_title("Collaborative filtering: training loss per epoch")
+    ax.set_xlabel("epoch")
+    ax.set_ylabel("training loss (lower is better)")
+    plt.tight_layout()
+    plt.savefig(CHARTS_DIR / "collaborative_training_loss.png")
+    plt.close()
+
+
 def run():
     results = pd.read_csv(REPORTS_DIR / "evaluation_results.csv")
     coverage = pd.read_csv(REPORTS_DIR / "evaluation_user_coverage.csv")
+    history_file = REPORTS_DIR / "collaborative_training_history.csv"
 
     CHARTS_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -70,6 +83,8 @@ def run():
     plot_metric_by_k(results, "hit_rate")
     plot_metric_by_k(results, "ndcg")
     plot_user_coverage(coverage)
+    if history_file.exists():
+        plot_training_loss(pd.read_csv(history_file))
 
     print("Charts saved in:", CHARTS_DIR)
 

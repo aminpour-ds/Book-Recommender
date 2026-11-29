@@ -79,6 +79,20 @@ class CollaborativeRecommender:
         return self.user_factors.size > 0
 
 
+    def get_params(self):
+        """The training settings (hyperparameters), used for experiment logging."""
+        return {
+            "n_factors": self.n_factors,
+            "n_epochs": self.n_epochs,
+            "learning_rate": self.learning_rate,
+            "regularization": self.regularization,
+            "n_negatives": self.n_negatives,
+            "use_rating_weight": self.use_rating_weight,
+            "batch_size": self.batch_size,
+            "random_state": self.random_state,
+        }
+
+
     @staticmethod
     def normalize_user_id(user_id):
         return str(user_id).strip()

@@ -134,18 +134,12 @@ python -m src.wandb_logging_run
 This reruns the evaluation pipeline and creates one W&B run for each model.
 Each run logs the evaluation configuration, the metrics at every value in
 `K_VALUES` (currently 5, 10, and 20), and the four evaluation reports as tables.
+The `collaborative` run also logs its hyperparameters (`model_params` in the run config:
+`n_factors`, `n_epochs`, `learning_rate`, `regularization`, `n_negatives`, ...), the training
+loss of every epoch (`training_history` table and `training_loss_curve` chart) and `final_train_loss`.
 
-W&B runs in `offline` mode by default, so the data is saved only under `wandb/`.
-To see the runs online, log in once and then either sync the offline runs:
+The loss per epoch is also saved in `reports/collaborative_training_history.csv`, and
+`python -m src.plot_results` draws it as `reports/charts/collaborative_training_loss.png`.
 
-```powershell
-wandb login
-wandb sync --sync-all
-```
-
-or log directly online:
-
-```powershell
-$env:WANDB_MODE="online"
-python -m src.wandb_logging_run
-```
+W&B always runs in `offline` mode: the data is saved only locally under `wandb/`
+(one `offline-run-*` folder per model) and nothing is sent to the W&B servers, so no W&B account or login is needed.

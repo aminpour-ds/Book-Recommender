@@ -3,7 +3,7 @@
 import pandas as pd
 import wandb
 from src.wandb_logging import ExperimentLogger
-from src.config import Books_clean, Ratings_clean, TOP_K, WANDB_MODE
+from src.config import Books_clean, Ratings_clean, TOP_K
 from src.evaluate_models import K_VALUES, METRICS, RANDOM_STATE, RELEVANT_THRESHOLD, SEEDS_PER_USER, TEST_SIZE
 from src.evaluate_models import run as evaluate_all_models
 
@@ -24,9 +24,34 @@ def dataset_config(ratings, books):
     }
 
 
+def log_training_details(logger, model_name, details):
+    """
+    Log how a model that learns with gradient descent was trained (collaborative filtering):
+    - the training loss of every epoch as a table and a line chart (loss should go down)
+    - the final training loss as a single number, to compare runs with different settings
+    """
+    history = details["training_history"]
+    if history.empty:
+        return
+
+    # The loss curve is logged as a table + chart (not with step=epoch), because the
+    # steps of this run are already used for K (5, 10, 20) and W&B steps can only go up.
+    loss_table = wandb.Table(dataframe=history)
+    logger.log({
+        "training_history": loss_table,
+        "training_loss_curve": wandb.plot.line(
+            loss_table, "epoch", "train_loss", title=f"{model_name}: training loss per epoch"
+        ),
+        "final_train_loss": float(history["train_loss"].iloc[-1]),
+    })
+
+
 def log_model_run(model_name, results_df, coverage_df, seed_details_df,
-                  split_summary_df, base_config):
-    """Create one W&B run for a model and log its evaluation reports."""
+                  split_summary_df, base_config, training_details=None):
+    """
+    Create one W&B run for a model and log its evaluation reports.
+    training_details: optional {"params": ..., "training_history": ...} for models trained with gradient descent.
+    """
     model_results = results_df[results_df["model"] == model_name].copy()
     model_coverage = coverage_df[coverage_df["model"] == model_name].copy()
     model_seeds = seed_details_df[seed_details_df["model"] == model_name].copy()
@@ -37,12 +62,15 @@ def log_model_run(model_name, results_df, coverage_df, seed_details_df,
 
     run_config = dict(base_config)
     run_config["model"] = model_name
+    # Hyperparameters (n_factors, learning_rate, ...) are saved in the run config,
+    # so runs with different settings can be compared and filtered in W&B.
+    if training_details is not None:
+        run_config["model_params"] = training_details["params"]
 
     logger = ExperimentLogger(
         name=model_name,
         config=run_config,
         tags=["recommender", "offline-evaluation", model_name],
-        mode=WANDB_MODE,
     )
 
     for _, result_row in model_results.sort_values("k").iterrows():
@@ -69,6 +97,9 @@ def log_model_run(model_name, results_df, coverage_df, seed_details_df,
         "split_summary": wandb.Table(dataframe=split_summary_df),
     })
 
+    if training_details is not None:
+        log_training_details(logger, model_name, training_details)
+
     logger.finish()
 
     print(
@@ -85,8 +116,9 @@ def main():
     base_config = dataset_config(ratings, books)
 
     # evaluate_all_models() reruns evaluate_models.py and recomputes all reports in memory. 
-    # It does not read existing CSV files. It calls run() and Returns 4 DataFrames.
-    results_df, coverage_df, seed_details_df, split_summary_df = evaluate_all_models()
+    # It does not read existing CSV files. It calls run() and returns 4 DataFrames and
+    # the training details (hyperparameters and loss per epoch) of the collaborative model.
+    results_df, coverage_df, seed_details_df, split_summary_df, training_details = evaluate_all_models()
 
     for model_name in results_df["model"].drop_duplicates().tolist():
         log_model_run(
@@ -96,12 +128,11 @@ def main():
             seed_details_df=seed_details_df,
             split_summary_df=split_summary_df,
             base_config=base_config,
+            training_details=training_details.get(model_name),
         )
 
     print("\nAll evaluation experiments finished.")
-    print("For offline runs, W&B results are saved in ./wandb/.")
-    print("To sync them online later: run `wandb login`, then "
-          "`wandb sync wandb/offline-run-*`.")
+    print("W&B runs are offline: the results are saved locally in ./wandb/.")
 
 
 if __name__ == "__main__":

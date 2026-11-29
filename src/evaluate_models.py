@@ -730,7 +730,7 @@ def print_coverage(coverage_df):
 # MAIN PIPELINE
 # ============================================================
 
-def run() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+def run() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, dict]:
 
     print("Loading cleaned data...")
 
@@ -838,7 +838,7 @@ def run() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
 
     print("\nEvaluating Collaborative Filtering model...")
 
-    collaborative_recommendations, _ = generate_collaborative_recommendations(
+    collaborative_recommendations, collaborative_model = generate_collaborative_recommendations(
         cases=cases,
         ratings=ratings,
         books=books,
@@ -864,6 +864,15 @@ def run() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
 
     all_seed_details.append(build_seed_details("collaborative", cases, collaborative_recommendations, isbn_to_title))
 
+    # Training details of the models that learn with gradient descent, used by the experiment logging.
+    # model name -> {"params": hyperparameters, "training_history": loss per epoch}
+    training_details = {
+        "collaborative": {
+            "params": collaborative_model.get_params(),
+            "training_history": pd.DataFrame(collaborative_model.training_history),
+        }
+    }
+
 
     # --------------------------------------------------------
     # SAVE REPORTS
@@ -879,13 +888,14 @@ def run() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     coverage_df.to_csv(REPORTS_DIR / "evaluation_user_coverage.csv", index=False)
     seed_details_df.to_csv(REPORTS_DIR / "evaluation_seed_details.csv", index=False)
     split_summary.to_csv(REPORTS_DIR / "evaluation_split_summary.csv", index=False)
+    training_details["collaborative"]["training_history"].to_csv(REPORTS_DIR / "collaborative_training_history.csv", index=False)
 
     print_results(results_df)
     print_coverage(coverage_df)
 
     print("\nAll reports saved in:", REPORTS_DIR)
 
-    return results_df, coverage_df, seed_details_df, split_summary
+    return results_df, coverage_df, seed_details_df, split_summary, training_details
 
 
 if __name__ == "__main__":

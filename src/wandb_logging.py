@@ -1,24 +1,28 @@
-"""Weights & Biases logging for recommender evaluation runs."""
+"""Weights & Biases logging for recommender evaluation runs (offline only)."""
 
+import os
 import wandb
-from typing import Literal
 
 DEFAULT_PROJECT = "book-recommender"
 
 class ExperimentLogger:
-    """A wrapper around a single wandb run."""
+    """
+    A wrapper around a single wandb run.
+    Runs are always offline: everything is saved locally under ./wandb/ and nothing is
+    sent to the W&B servers, so no account or login is needed.
+    """
 
-    def __init__(self, name=None, config=None, tags=None,
-                 project=DEFAULT_PROJECT, 
-                 mode: Literal["online", "offline", "disabled", "shared"] = "offline",
-    ):
+    def __init__(self, name=None, config=None, tags=None, project=DEFAULT_PROJECT):
+
+        # Also override a WANDB_MODE environment variable that may be set on this computer.
+        os.environ["WANDB_MODE"] = "offline"
 
         self.run = wandb.init(
             project=project,
             name=name,
             config=config or {},
             tags=tags or [],
-            mode=mode,
+            mode="offline",
             reinit="finish_previous",
         )
 
