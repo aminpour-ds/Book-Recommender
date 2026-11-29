@@ -51,10 +51,15 @@ python -m src.data_cleaning
 ```
 
 ### 3. Train / run the recommender
+This trains and saves three models in `models/`:
 
 ```powershell
 python -m src.train_models
 ```
+
+Popularity model: number of ratings per book | "What do most readers read?" 
+Content-based model: TF-IDF(nemerical features vector) of title, author, publisher | "Which books are similar to this title?" 
+The collaborative model: learns one embedding vector (32 numbers) for every user and every book. (matrix factorization). The predicted rating is `global_mean + user_bias + book_bias + user_vector · book_vector`, trained with SGD(stochastic gradient descent). | "What will *this user* probably like?" 
 
 **Make sure the model exists in the `models/` folder before running the server. You can check the contents of the folder with:**
 ```powershell
@@ -81,38 +86,16 @@ Open `http://127.0.0.1:8000/docs` for the full, interactive API documentation, w
 |--------|--------------|------------------------------------------------|
 | GET    | `/`          | Basic information about the API                |
 | GET    | `/health`    | Health check (whether the model loaded)        |
-| POST   | `/recommend` | Books similar to a given title                 |
+| POST   | `/recommend` | Recommendations for a user and/or a title      |
 
+The API chooses the model from the request:
 
-### Example request:
+| Request                                                        | Model used              |
+|----------------------------------------------------------------|-------------------------|
+| `title` found in the catalogue                                 | content-based           |
+| known `user_id` (has ratings), no title or title not found     | collaborative filtering |
+| unknown `user_id` or no `user_id`, no title or title not found | popularity (cold start) |
 
-```powershell
-Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/recommend `
-  -ContentType "application/json" `
-  -Body '{"title": "potter", "top_k": 2}'
-```
-
-### Example response:
-
-```json
-{
-  "query": "potter",
-  "recommendations": [
-    {
-      "ISBN": "059035342X",
-      "title": "Harry Potter and the Sorcerer's Stone (Harry Potter (Paperback))",
-      "author": "J. K. Rowling",
-      "similarity": 8327
-    },
-    {
-      "ISBN": "0590353403",
-      "title": "Harry Potter and the Sorcerer's Stone (Book 1)",
-      "author": "J. K. Rowling",
-      "similarity": 8123
-    }
-  ]
-}
-```
 
 ### 5. Start Streamlit UI
 

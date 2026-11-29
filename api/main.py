@@ -1,26 +1,24 @@
-import pandas as pd
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Request
 from pydantic import BaseModel, ConfigDict, Field
-from src.config import content_based_model, popularity_model
+from src.config import content_based_model, popularity_model, collaborative_model
 from src.recommenders.content_based import ContentBasedRecommender
 from src.recommenders.popularity import PopularityRecommender
-from src.config import Ratings_clean
+from src.recommenders.collaborative import CollaborativeRecommender
 
 
 # Startup function. FastAPI calls this function once when the server starts.
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """it loads models and user's Ratings data during API startup once, when the API starts."""
-    if not content_based_model.exists():
-        raise RuntimeError(f"Model file not found: {content_based_model}. Run `python -m src.train_models` in terminal first.")
-    if not popularity_model.exists():
-        raise RuntimeError(f"Model file not found: {popularity_model}. Run `python -m src.train_models` in terminal first.")
+    """it loads the three models once, when the API starts."""
+    for model_path in (content_based_model, popularity_model, collaborative_model):
+        if not model_path.exists():
+            raise RuntimeError(f"Model file not found: {model_path}. Run `python -m src.train_models` in terminal first.")
     app.state.content_model = ContentBasedRecommender.load(content_based_model)
     app.state.popularity_model = PopularityRecommender.load(popularity_model)
-    ratings = pd.read_csv(Ratings_clean)
-    # user lookup is fast for every request.
-    app.state.rated_user_ids = set(ratings["User-ID"].astype(str))
+    # The collaborative model also knows which users have ratings (users with an embedding),
+    # so it is used to decide whether a user is known or a cold-start user.
+    app.state.collaborative_model = CollaborativeRecommender.load(collaborative_model)
 
     yield
 
@@ -49,14 +47,14 @@ class RecommendationResponse(BaseModel):
     query: str | None
     user_id: str | None
     cold_start: bool
-    source: str     # Possible values for source: content-based | popularity
+    source: str     # Possible values for source: content-based | popularity | collaborative
     message: str | None = None
     recommendations: list[BookRecommendation]
 
 # Creating the app on "/docs". The FastAPI app instance/The main entry point for the API.
 app = FastAPI(
     title="Book Recommender API",
-    description="Content-based book recommendations using TF-IDF.",
+    description="Book recommendations: popularity, content-based (TF-IDF) and collaborative filtering (matrix factorization).",
     version="1.0.0",
     lifespan=lifespan, # registers the startup function
 )
@@ -68,7 +66,7 @@ def root():
     """Return basic API information."""
     return {
         "message": "Book Recommender API is running.",
-        "models": ["content-based", "popularity"],
+        "models": ["content-based", "popularity", "collaborative"],
     }
 
 
@@ -80,7 +78,11 @@ def health(request: Request):
     """
     return {
         "status": "ok",
-        "model_loaded": (hasattr(request.app.state, "content_model") and hasattr(request.app.state, "popularity_model")),
+        "model_loaded": (
+            hasattr(request.app.state, "content_model")
+            and hasattr(request.app.state, "popularity_model")
+            and hasattr(request.app.state, "collaborative_model")
+        ),
     }
 
 
@@ -110,6 +112,15 @@ def build_API_recommendations(recommendations, source):
                 predicted_rating=None,
                 image_url=str(book.get("Image-URL-M", "")),
             )
+        elif source == "collaborative":
+            recommendation = BookRecommendation(
+                ISBN=str(book["ISBN"]),
+                title=str(book["Book-Title"]),
+                author=str(book["Book-Author"]),
+                similarity=None,
+                predicted_rating=float(book["predicted_rating"]),
+                image_url=str(book.get("Image-URL-M", "")),
+            )
         else:
             raise ValueError(f"Unsupported recommendation source: {source}")
 
@@ -121,24 +132,28 @@ def build_API_recommendations(recommendations, source):
 @app.post("/recommend", response_model=RecommendationResponse)
 def recommend(payload: RecommendationRequest, request: Request):
     """
-    Return content-based or popularity recommendations according to user and title state.
+    Choose the model according to the user and title state:
+    - title found                       -> content-based (books similar to the title)
+    - known user, no title / not found  -> collaborative (personalized for this user)
+    - unknown user, no title / not found -> popularity (cold start)
     """
     
     # Gets the model that was loaded at startup.
     content_model = request.app.state.content_model
     popularity_model = request.app.state.popularity_model
-    rated_user_ids = request.app.state.rated_user_ids
+    collaborative_model = request.app.state.collaborative_model
 
-    is_known_user = (payload.user_id is not None and payload.user_id in rated_user_ids)
+    is_known_user = collaborative_model.is_known_user(payload.user_id)
     is_cold_start = not is_known_user
     title_exists = (payload.title is not None and content_model.find_book_index(payload.title) is not None)
 
     if is_cold_start and not title_exists:
-        message = (
-            "Cold start: showing popular books."
-            if payload.title is None
-            else (f"No book found for '{payload.title}'. Showing popular books instead.")
-        )
+        if payload.title is not None:
+            message = f"No book found for '{payload.title}'. Showing popular books instead."
+        elif payload.user_id is not None:
+            message = f"User '{payload.user_id}' has no ratings yet (cold start). Showing popular books."
+        else:
+            message = "Cold start: showing popular books."
         return RecommendationResponse(
             query=payload.title,
             user_id=payload.user_id,
@@ -149,9 +164,19 @@ def recommend(payload: RecommendationRequest, request: Request):
         )
 
     if is_known_user and not title_exists:
-        raise HTTPException(
-            status_code=400,
-            detail="Personalized recommendations are not implemented yet.",
+        message = (
+            None
+            if payload.title is None
+            else f"No book found for '{payload.title}'. Showing personalized recommendations instead."
+        )
+        recommendations = collaborative_model.recommend(user_id=payload.user_id, top_k=payload.top_k)
+        return RecommendationResponse(
+            query=payload.title,
+            user_id=payload.user_id,
+            cold_start=False,
+            source="collaborative",
+            message=message,
+            recommendations=build_API_recommendations(recommendations, source="collaborative"),
         )
 
     # If we reach this point, it means that the title exists. We can provide content-based recommendations.

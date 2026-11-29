@@ -3,6 +3,13 @@ import streamlit as st
 from src.config import API_URL
 
 
+# A readable explanation for each model name ("source") that the API returns.
+SOURCE_LABELS = {
+    "collaborative": "Personalized for you (readers with a taste like yours liked these books)",
+    "content-based": "Similar books (content-based: similar title, author and publisher)",
+    "popularity": "Popular books (popularity: the most rated books)",
+}
+
 # Width of the book-cover images in the UI.
 COVER_WIDTH = 70
 
@@ -59,7 +66,7 @@ def resolve_cover(url):
 
 def get_recommendations(user_id, title, top_k):
     """
-    Ask the backend for top_k similar books of title. 
+    Ask the backend for top_k recommendations. The backend chooses the model from user_id and title. 
     Returns two values when a network error occurs:
     1. None, because no recommendation data was received;
     2. An error message for the UI.
@@ -68,10 +75,6 @@ def get_recommendations(user_id, title, top_k):
         response = requests.post(f"{API_URL}/recommend", json={"user_id": user_id.strip() or None,"title": title.strip() or None, "top_k": top_k}, timeout=30,)
     except requests.exceptions.RequestException:
         return None, (f"Could not reach the backend at {API_URL}. Make sure the FastAPI server is running.")
-
-    if response.status_code == 400:
-        error_data = response.json()
-        return None, error_data.get("detail", "Personalized recommendations are not implemented yet.",)
 
     if response.status_code != 200:
         return None, f"Backend returned an error (status {response.status_code})."
@@ -92,8 +95,11 @@ def show_recommendations(data):
     if data.get("message"):
         st.info(data["message"])
 
+    source = data.get("source", "")
+    st.subheader(SOURCE_LABELS.get(source, source))
+
     if not recommendations:
-        st.info("This book was found, but no similar books were returned.")
+        st.info("No recommendations were returned.")
         return            # Stops the function immediately because there are no books to display.
 
     # start=1 makes the numbering begin at 1 instead of 0.
@@ -127,16 +133,18 @@ def show_recommendations(data):
 st.set_page_config(page_title="Book Recommender", layout="centered")
 
 st.title("Book Recommender")
-st.write("Get recommendations based on your reading history or overall book popularity.")
+st.write(
+    "Enter your **User ID** from your rating history, for collaborative filtering. \n"
+    "\n Enter a **book title** for content_based recommendations, or leave both empty for popular books."
+)
 
 # Sidebar: settings.
 st.sidebar.header("Settings")
 top_k = st.sidebar.slider("Number of recommendations", min_value=1, max_value=10, value=5)
-user_id = st.text_input("User ID", placeholder="e.g. 276725")
-
-with st.form("content_form"):
-    title = st.text_input("Book title", placeholder="e.g. The Da Vinci Code")
-    submitted = st.form_submit_button("Recommend similar books")   # If the user clicks the submitted, it becomes True.
+with st.form("recommend_form"):
+    user_id = st.text_input("User ID (optional)", placeholder="e.g. 276964")
+    title = st.text_input("Book title (optional)", placeholder="e.g. The Da Vinci Code")
+    submitted = st.form_submit_button("Get recommendations")   # If the user clicks the submitted, it becomes True.
 
 if submitted:
     with st.spinner("Searching for recommendations..."):
