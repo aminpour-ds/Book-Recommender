@@ -20,12 +20,11 @@ def main():
     Popularity.fit(ratings, books)
     Popularity.save(models_dir / "popularity.joblib")
 
-    print("Training collaborative filtering (matrix factorization)...")
     Collaborative = CollaborativeRecommender()
     Collaborative.fit(ratings, books)
     Collaborative.save(models_dir / "collaborative.joblib")
     first, last = Collaborative.training_history[0], Collaborative.training_history[-1]
-    print(f"Training RMSE: epoch {first['epoch']} = {first['train_rmse']:.4f} -> epoch {last['epoch']} = {last['train_rmse']:.4f}")
+    print(f"Training loss: epoch {first['epoch']} = {first['train_loss']:.4f} -> epoch {last['epoch']} = {last['train_loss']:.4f}")
 
     print("Models saved to", models_dir)
 

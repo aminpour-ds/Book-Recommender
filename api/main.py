@@ -38,6 +38,7 @@ class BookRecommendation(BaseModel):
     author: str
     similarity: float | None = None
     predicted_rating: float | None = None
+    score: float | None = None      # collaborative match score (0-1): how likely the user is to choose this book
     image_url: str = ""
     rating_count: int | None = None
 
@@ -118,7 +119,8 @@ def build_API_recommendations(recommendations, source):
                 title=str(book["Book-Title"]),
                 author=str(book["Book-Author"]),
                 similarity=None,
-                predicted_rating=float(book["predicted_rating"]),
+                predicted_rating=None,
+                score=float(book["score"]),
                 image_url=str(book.get("Image-URL-M", "")),
             )
         else:

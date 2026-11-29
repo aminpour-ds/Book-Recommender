@@ -120,6 +120,8 @@ def show_recommendations(data):
                 st.write(f"Similarity: {book['similarity']:.4f}") # :.4f formats it as a decimal number
             if book.get("predicted_rating") is not None:
                 st.write(f"Predicted rating: {book['predicted_rating']:.2f}/10")
+            if book.get("score") is not None:
+                st.write(f"Match score: {book['score']:.0%}")  # 0.83 is shown as 83%
             if book.get("rating_count") is not None:
                 st.write(f"Ratings: {book['rating_count']}")
 

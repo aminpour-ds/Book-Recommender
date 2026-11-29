@@ -59,7 +59,7 @@ python -m src.train_models
 
 Popularity model: number of ratings per book | "What do most readers read?" 
 Content-based model: TF-IDF(nemerical features vector) of title, author, publisher | "Which books are similar to this title?" 
-The collaborative model: learns one embedding vector (32 numbers) for every user and every book. (matrix factorization). The predicted rating is `global_mean + user_bias + book_bias + user_vector · book_vector`, trained with SGD(stochastic gradient descent). | "What will *this user* probably like?" 
+The collaborative model: learns one embedding vector (32 numbers) for every user and every book (matrix factorization on implicit feedback). Every rated book is a positive ("read", target 1, weighted by rating / 10) and random books are negatives ("not read", target 0). The match score is `sigmoid(book_bias + user_vector · book_vector)`, between 0 and 1, trained with SGD (stochastic gradient descent). | "Which books will *this user* probably choose?" 
 
 **Make sure the model exists in the `models/` folder before running the server. You can check the contents of the folder with:**
 ```powershell
@@ -117,6 +117,10 @@ The reports are saved as CSV files in `reports/`:
 ```powershell
 python -m src.evaluate_models
 ```
+
+All three models use the same split. For each user, 20% of the liked titles (rating >= 8) are hidden as the test set.
+Popularity and collaborative filtering are trained without these hidden ratings. Content-based recommends from two seed titles of each user.
+Collaborative filtering does not use the seed title: it recommends from the user's own training ratings.
 
 
 ### 7. Log evaluation experiments with Weights & Biases (wandb)

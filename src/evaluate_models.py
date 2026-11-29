@@ -14,7 +14,9 @@ Evaluation protocol:
     - One query title per seed
     - All held-out titles are relevant for each user's queries
     - training titles are excluded from recommendations
-    - Held-out interactions are excluded from popularity training
+    - Held-out interactions are excluded from popularity and collaborative training
+    - Collaborative filtering ignores the seed title: it uses the user's training ratings,
+      so both seed queries of a user get the same personalized list
 """
 
 import math
@@ -24,6 +26,7 @@ from ranx import Qrels, Run, evaluate
 from src.config import TOP_K, Books_clean, Ratings_clean, REPORTS_DIR
 from src.recommenders.content_based import ContentBasedRecommender
 from src.recommenders.popularity import PopularityRecommender
+from src.recommenders.collaborative import CollaborativeRecommender
 
 
 # ============================================================
@@ -364,15 +367,14 @@ def generate_content_recommendations(cases, books, title_to_isbn, user_seen_titl
 
 
 # ============================================================
-# POPULARITY RECOMMENDATIONS
+# TRAINING RATINGS (WITHOUT HELD-OUT TEST INTERACTIONS)
 # ============================================================
 
-def generate_popularity_recommendations(cases, ratings, books, isbn_to_title, title_to_isbn, 
-                                        held_out_pairs, user_seen_titles, top_k
-                                        ):
+def build_train_ratings(ratings, isbn_to_title, held_out_pairs):
     """
-    Fit popularity on training interactions only. All held-out user-title interactions are excluded 
-    from training. The global popularity ranking is then filtered separately for each user.
+    Remove every rating whose (user, title) pair is in the test set, so models that learn
+    from ratings (popularity, collaborative) never see the answers they are tested on.
+    The check is title-level: all editions (ISBNs) of a held-out title are removed for that user.
     """
     # specify test data with true/false inside the ratings dataset and save Boolean pandas Series in is_held_out.
     is_held_out = []
@@ -394,7 +396,23 @@ def generate_popularity_recommendations(cases, ratings, books, isbn_to_title, ti
     train_ratings = ratings.loc[~is_held_out].copy()  #  seprate the train data
 
     if train_ratings.empty:
-        raise ValueError("Popularity training data is empty.")
+        raise ValueError("Training data is empty after removing held-out interactions.")
+
+    return train_ratings
+
+
+# ============================================================
+# POPULARITY RECOMMENDATIONS
+# ============================================================
+
+def generate_popularity_recommendations(cases, ratings, books, isbn_to_title, title_to_isbn, 
+                                        held_out_pairs, user_seen_titles, top_k
+                                        ):
+    """
+    Fit popularity on training interactions only. All held-out user-title interactions are excluded 
+    from training. The global popularity ranking is then filtered separately for each user.
+    """
+    train_ratings = build_train_ratings(ratings, isbn_to_title, held_out_pairs)
 
     Popularity_model = PopularityRecommender()
     Popularity_model.fit(train_ratings, books)
@@ -615,10 +633,59 @@ def validate_recommendations(model_name, cases, recommendations, user_seen_title
 # COLLABORATIVE FILTERING
 # ============================================================
 
-#def evaluate_collaborative(cases, ratings, books, k_values=K_VALUES):
+def generate_collaborative_recommendations(cases, ratings, books, isbn_to_title, title_to_isbn,
+                                           held_out_pairs, user_seen_titles, top_k):
     """
-    It must use the same train/test split and must not train on held-out interactions.
+    Fit matrix factorization on training interactions only (the same train/test split as the
+    other models; held-out user-title pairs are removed before training).
+    Then recommend for each user from their own embedding. The seed title is not used, so
+    every seed query of the same user gets the same ranked list.
+    Returns the recommendations and the fitted model (its training_history can be logged).
     """
+    train_ratings = build_train_ratings(ratings, isbn_to_title, held_out_pairs)
+
+    Collaborative_model = CollaborativeRecommender()
+    Collaborative_model.fit(train_ratings, books)
+
+    recommendations_by_user = {}
+    recommendations_by_query = {}
+
+    for case in cases:
+        query_id = case["query_id"]
+        user_id = case["user_id"]
+
+        # Compute each user's list once and reuse it for their other seed queries.
+        if user_id not in recommendations_by_user:
+            seen_titles = user_seen_titles.get(user_id, set())
+            # Ask for extra candidates, because some are removed below (seen titles, other editions).
+            candidate_k = min(len(books), top_k + len(seen_titles) + 1)
+            candidate_items = Collaborative_model.recommend(user_id=user_id, top_k=candidate_k)
+
+            selected_isbns = []
+            selected_titles = set(seen_titles)
+
+            for item in candidate_items:
+                title = normalize_title(item.get("Book-Title"))
+
+                if not title or title in selected_titles:
+                    continue
+
+                canonical_isbn = title_to_isbn.get(title)
+
+                if canonical_isbn is None:
+                    continue
+
+                selected_titles.add(title)
+                selected_isbns.append(canonical_isbn)
+
+                if len(selected_isbns) >= top_k:
+                    break
+
+            recommendations_by_user[user_id] = selected_isbns
+
+        recommendations_by_query[query_id] = recommendations_by_user[user_id]
+
+    return recommendations_by_query, Collaborative_model
 
 
 
@@ -768,7 +835,34 @@ def run() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     # --------------------------------------------------------
     # COLLABORATIVE FILTERING
     # --------------------------------------------------------
-    '''.....'''
+
+    print("\nEvaluating Collaborative Filtering model...")
+
+    collaborative_recommendations, _ = generate_collaborative_recommendations(
+        cases=cases,
+        ratings=ratings,
+        books=books,
+        isbn_to_title=isbn_to_title,
+        title_to_isbn=title_to_isbn,
+        held_out_pairs=held_out_pairs,
+        user_seen_titles=user_seen_titles,
+        top_k=max_k
+    )
+
+    validate_recommendations(
+        model_name="collaborative",
+        cases=cases,
+        recommendations=collaborative_recommendations,
+        user_seen_titles=user_seen_titles,
+        isbn_to_title=isbn_to_title,
+        top_k=max_k
+    )
+
+    all_results.extend(evaluate_run("collaborative", cases, collaborative_recommendations))
+
+    all_coverage.append(analyze_user_coverage("collaborative", cases, collaborative_recommendations))
+
+    all_seed_details.append(build_seed_details("collaborative", cases, collaborative_recommendations, isbn_to_title))
 
 
     # --------------------------------------------------------

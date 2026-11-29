@@ -1,22 +1,37 @@
 """
-Collaborative filtering with matrix factorization and Training (stochastic gradient descent).
+Collaborative filtering with matrix factorization on implicit feedback(0 or 1), trained with
+stochastic gradient descent.
 
-The model learns from (User-ID, ISBN, Book-Rating).
-The following equation has been used for prediction:
-predicted(u, b) = global_mean + user_bias[u] + book_bias[b] + p_u . q_b
+The model learns from (User-ID, ISBN, Book-Rating), but the question it answers is
+"will this user read (choose) this book?", not "how many points will the user give?".
 
-p_u : Every user u gets an embeddings vector p_u (n_factors numbers) 
-q_b : Every book b gets an embeddings vector q_b (n_factors numbers)
-global_mean : the average of all ratings in the training data
-user_bias : how much this user rates above/below the average (generous people give high ratings to everything, while others are strict.)
-book_bias : how much this book is rated above/below the average (Some books are simply better than others.)
+Training data:
+    positive (target 1) : every book the user has rated, with any rating = "the user read it"
+    negative (target 0) : random books for the same user = "probably not read"
+                          (n_negatives random books for every positive)
+    weight              : a positive with a high rating counts more (weight = rating / 10),
+                          so a rating of 10 is a stronger signal than a rating of 2.
+
+Prediction (match score between 0 and 1):
+    score(u, b) = sigmoid(book_bias[b] + p_u . q_b)
+
+p_u : Every user u gets an embedding vector p_u (n_factors numbers)
+q_b : Every book b gets an embedding vector q_b (n_factors numbers)
+book_bias : how often this book is chosen in general (popular books get a higher bias)
 p_u . q_b : dot product = how well the user's taste matches the book's profile
+sigmoid   : turns any number into a value between 0 and 1 (a probability)
 
 Training (stochastic gradient descent):
 1. Start with small random vectors and zero biases.
-2. For each known rating: predict it, compute error = real - predicted.
-3. Move the biases and vectors a little bit in the direction that makes the error smaller.
-4. Repeat over all ratings for several epochs.
+2. Every epoch: take all positives and draw new random negatives.
+3. For each (user, book, target): predict the score, compute error = target - score.
+4. Move the bias and both vectors a small step in the direction that makes the error smaller.
+5. Repeat for several epochs.
+
+Why implicit and not predicting the rating (explicit)? A model that predicts the rating gives
+the highest scores to books that only 2-3 people read and all rated 10. The offline evaluation
+showed that it almost never finds the books the user really chose next. Predicting "read or
+not read" fixes this and is how recommender systems are usually trained in practice.
 """
 
 import joblib
@@ -25,22 +40,27 @@ import pandas as pd
 from src.config import TOP_K
 
 
+def sigmoid(x):
+    """Turn any number into a value between 0 and 1. Clipping avoids overflow in np.exp."""
+    return 1.0 / (1.0 + np.exp(-np.clip(x, -30, 30)))
+
+
 class CollaborativeRecommender:
-    """Recommend books to a known user with matrix factorization trained with gradient descent."""
+    """Recommend books to a known user with implicit matrix factorization trained with SGD."""
 
-    def __init__(self, n_factors=32, n_epochs=30, learning_rate=0.01,
-                 regularization=0.2, batch_size=256, random_state=42):
+    def __init__(self, n_factors=32, n_epochs=20, learning_rate=0.05, regularization=0.01,
+                 n_negatives=8, use_rating_weight=True, batch_size=512, random_state=42):
 
-        self.n_factors = n_factors           # length of each embedding vector (how many hidden)
-        self.n_epochs = n_epochs             # how many times we go over all training ratings.
-        self.learning_rate = learning_rate   # size of each correction step.
-        self.regularization = regularization # penalty for big values, keeps embeddings small and prevents overfitting.
-        self.batch_size = batch_size         # number of ratings that are corrected together in one step.
+        self.n_factors = n_factors                  # length of each embedding vector (how many hidden taste dimensions)
+        self.n_epochs = n_epochs                    # how many times we go over all training data
+        self.learning_rate = learning_rate          # size of each correction step
+        self.regularization = regularization        # penalty for big values, keeps embeddings small and prevents overfitting
+        self.n_negatives = n_negatives              # random "not read" books per "read" book
+        self.use_rating_weight = use_rating_weight  # True: a positive counts rating / 10, False: every positive counts 1
+        self.batch_size = batch_size                # number of examples corrected together in one step
         self.random_state = random_state
 
         # Filled by fit(). Empty placeholders (not None) so the type checker knows the real types.
-        self.global_mean: float = 0.0
-        self.user_bias: np.ndarray = np.empty(0)
         self.book_bias: np.ndarray = np.empty(0)
         self.user_factors: np.ndarray = np.empty((0, n_factors))  # matrix P: one row (embedding) per user
         self.book_factors: np.ndarray = np.empty((0, n_factors))  # matrix Q: one row (embedding) per book
@@ -50,7 +70,7 @@ class CollaborativeRecommender:
         self.user_rated: dict[int, np.ndarray] = {}      # row number of user -> array of book rows the user has rated
         self.books: pd.DataFrame = pd.DataFrame()        # book metadata, one row per book of Q, same order
         self.title_keys: list[str] = []                  # cleaned title per book row, used to skip other editions
-        self.training_history: list[dict] = []           # training RMSE after every epoch
+        self.training_history: list[dict] = []           # average training loss after every epoch
 
 
     @property
@@ -103,7 +123,10 @@ class CollaborativeRecommender:
 
         user_rows = ratings["User-ID"].map(self.user_to_index).to_numpy()
         book_rows = ratings["ISBN"].map(self.isbn_to_index).to_numpy()
-        values = ratings["Book-Rating"].to_numpy(dtype=np.float64)
+        if self.use_rating_weight:
+            positive_weights = ratings["Book-Rating"].to_numpy(dtype=np.float64) / 10.0
+        else:
+            positive_weights = np.ones(len(ratings))
 
         # Keep the metadata of the books in the same order as the rows of Q.
         self.books = books.set_index("ISBN").loc[isbns].reset_index()
@@ -115,53 +138,56 @@ class CollaborativeRecommender:
             rated_lists.setdefault(int(user_row), []).append(int(book_row))
         self.user_rated = {user: np.array(rows) for user, rows in rated_lists.items()}
 
-        # Step 2: start values for Gradient Descent. Biases start at 0, embeddings start as small random numbers.
+        # Step 2: start values for gradient descent. Biases start at 0, embeddings start as small random numbers.
         rng = np.random.default_rng(self.random_state)
         n_users, n_books = len(user_ids), len(isbns)
-        self.global_mean = float(values.mean())
-        self.user_bias = np.zeros(n_users)
         self.book_bias = np.zeros(n_books)
         self.user_factors = rng.normal(0, 0.1, size=(n_users, self.n_factors))
         self.book_factors = rng.normal(0, 0.1, size=(n_books, self.n_factors))
 
-        # Step 3: Gradient Descent. Every epoch goes over all ratings in a new random order.
+        # Step 3: gradient descent.
         self.training_history = []
         lr, reg = self.learning_rate, self.regularization
+        n_positives = len(user_rows)
 
         for epoch in range(1, self.n_epochs + 1):
-            order = rng.permutation(len(values))     # random ordering of the indices for all training ratings
+            # Every epoch: all positives (target 1) + new random negatives (target 0) for the same users.
+            # A random book can, rarely, be one the user has read; with ~9,000 books this is a small noise.
+            negative_users = np.tile(user_rows, self.n_negatives)
+            negative_books = rng.integers(0, n_books, size=n_positives * self.n_negatives)
+
+            all_users = np.concatenate([user_rows, negative_users])
+            all_books = np.concatenate([book_rows, negative_books])
+            targets = np.concatenate([np.ones(n_positives), np.zeros(len(negative_users))])
+            weights = np.concatenate([positive_weights, np.ones(len(negative_users))])
+
+            order = rng.permutation(len(all_users))   # random order of all training examples
+            total_loss = 0.0
 
             for start in range(0, len(order), self.batch_size):
                 batch = order[start:start + self.batch_size]
-                u, b, r = user_rows[batch], book_rows[batch], values[batch]
+                u, b, y, w = all_users[batch], all_books[batch], targets[batch], weights[batch]
 
                 p_u = self.user_factors[u]          # embeddings of the users in this batch
                 q_b = self.book_factors[b]          # embeddings of the books in this batch
 
-                # calculate the prediction for each batch, then error = real rating - predicted rating
-                prediction = (self.global_mean + self.user_bias[u] + self.book_bias[b]
-                              + np.sum(p_u * q_b, axis=1))
-                error = r - prediction
+                # predicted score between 0 and 1, then error = target (1 or 0) - score
+                score = sigmoid(self.book_bias[b] + np.sum(p_u * q_b, axis=1))
+                error = w * (y - score)
 
-                # Move every value a small step so that the error becomes smaller in each batch.
+                # log loss: small when the score is close to the target, used only to follow the training
+                total_loss += float(-np.sum(w * (y * np.log(score + 1e-10) + (1 - y) * np.log(1 - score + 1e-10))))
+
+                # Move every value a small step so that the error becomes smaller.
                 # The "- reg * value" part pulls values toward 0 (regularization).
                 # np.add.at adds correctly even when the same user/book appears twice in a batch.
-                np.add.at(self.user_bias, u, lr * (error - reg * self.user_bias[u]))
                 np.add.at(self.book_bias, b, lr * (error - reg * self.book_bias[b]))
                 np.add.at(self.user_factors, u, lr * (error[:, None] * q_b - reg * p_u))
                 np.add.at(self.book_factors, b, lr * (error[:, None] * p_u - reg * q_b))
 
-            # RMSE (root mean squared error) on the training ratings: lower = better fit.
-            rmse = float(np.sqrt(np.mean((values - self._predict_rows(user_rows, book_rows)) ** 2)))
-            self.training_history.append({"epoch": epoch, "train_rmse": rmse})
+            self.training_history.append({"epoch": epoch, "train_loss": total_loss / len(order)})
 
         return self
-
-
-    def _predict_rows(self, user_rows, book_rows):
-        """Predicted rating for pairs of (user row, book row)."""
-        return (self.global_mean + self.user_bias[user_rows] + self.book_bias[book_rows]
-                + np.sum(self.user_factors[user_rows] * self.book_factors[book_rows], axis=1))
 
 
     def is_known_user(self, user_id):
@@ -174,7 +200,7 @@ class CollaborativeRecommender:
 
 
     def predict(self, user_id, isbn):
-        """Predicted rating (1-10) of one user for one book. None if user or book is unknown."""
+        """Match score (0-1) of one user for one book. None if user or book is unknown."""
         if not self.is_fitted:
             raise RuntimeError("The recommender has not been fitted. Call fit() before predict().")
 
@@ -183,13 +209,12 @@ class CollaborativeRecommender:
         if user_row is None or book_row is None:
             return None
 
-        score = self._predict_rows(np.array([user_row]), np.array([book_row]))[0]
-        return float(np.clip(score, 1, 10))   #  keeps the score between 1 and 10.
+        return float(sigmoid(self.book_bias[book_row] + self.book_factors[book_row] @ self.user_factors[user_row]))
 
 
     def recommend(self, user_id, top_k=TOP_K, exclude_isbns=None):
         """
-        Return the top_k books with the highest predicted rating for this user, best first.
+        Return the top_k books with the highest match score for this user, best first.
         Books the user already rated (and other editions of the same title) are skipped.
         exclude_isbns: optional extra ISBNs that must not be recommended.
         Returns an empty list if the user is unknown (cold start).
@@ -204,9 +229,8 @@ class CollaborativeRecommender:
         if user_row is None:
             return []
 
-        # Predicted rating of this user for every book at once (one dot product per book).
-        scores = (self.global_mean + self.user_bias[user_row] + self.book_bias
-                  + self.book_factors @ self.user_factors[user_row])
+        # Match score of this user for every book at once (one dot product per book).
+        scores = sigmoid(self.book_bias + self.book_factors @ self.user_factors[user_row])
 
         # Never recommend books the user already rated: give them the lowest possible score.
         rated_rows = self.user_rated.get(user_row, np.array([], dtype=int))
@@ -240,7 +264,7 @@ class CollaborativeRecommender:
                 "Book-Title": book["Book-Title"],
                 "Book-Author": book["Book-Author"],
                 "Image-URL-M": image_url,
-                "predicted_rating": round(float(np.clip(scores[row], 1, 10)), 2),
+                "score": round(float(scores[row]), 4),
             })
 
         return results
