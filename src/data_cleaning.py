@@ -1,12 +1,21 @@
+"""
+Clean the raw Book-Crossing data and save it in the processed data folder:
+    data/raw/Books.csv, Users.csv, Ratings.csv
+    after cleaning data -> data/processed/books_clean.csv, users_clean.csv, ratings_clean.csv
+
+This is the first step of the pipeline. Run it once (before python -m src.train_models.)
+
+Run from the repository root with:
+    python -m src.data_cleaning
+"""
+
 import pandas as pd
 from src.data_Loading import load_data
 from src.config import processed_data_dir
 
 CURRENT_YEAR = 2026
 
-# ---------------------------------------------------------------------------
-# Clean Books
-# ---------------------------------------------------------------------------
+# -----------------------------Clean books----------------------------------------------------------
 def clean_books(raw_books):
     """
     Clean the books data.
@@ -62,9 +71,7 @@ def clean_books(raw_books):
     return books
 
 
-# ---------------------------------------------------------------------------
-# Clean Users
-# ---------------------------------------------------------------------------
+# -----------------------------Clean users----------------------------------------------------------
 def clean_users(users):
     """
     Clean the users data.
@@ -111,9 +118,7 @@ def clean_users(users):
     return users
 
 
-# ---------------------------------------------------------------------------
-# Clean Ratings
-# ---------------------------------------------------------------------------
+# -----------------------------Clean ratings--------------------------------------------------------
 def clean_ratings(ratings, books, users):
     """
     Clean the Ratings table.
@@ -160,10 +165,7 @@ def clean_ratings(ratings, books, users):
     return ratings
 
 
-
-# ---------------------------------------------------------------------------
-# filter sparse matrix
-# ---------------------------------------------------------------------------
+# -----------------------------Filter sparse users and books----------------------------------------
 def filter_sparse(ratings):
     """
     for solving the sparsity problem and optimizing the collaborative model, 
@@ -198,7 +200,7 @@ def filter_sparse(ratings):
     return ratings
 
 
-
+# -----------------------------Clean and save all data----------------------------------------------
 def clean_all_data():
     """
     Clean all data and save to processed data directory.
@@ -230,7 +232,6 @@ def clean_all_data():
     print(f"Ratings: {raw_ratings.shape} -> cleaned {cleaned_ratings.shape} -> final {cleaned_final_ratings.shape}")
     print("\nCleaned files saved to:")
     print(processed_data_dir)
-
 
 
 if __name__ == "__main__":

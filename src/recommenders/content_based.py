@@ -3,9 +3,11 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 from src.config import TOP_K
 
+# -----------------------------Content-based recommender--------------------------------------------
 class ContentBasedRecommender:
     """Recommend books whose title, author and publisher text is similar."""
 
+    # -----------------------------Initialize-------------------------------------------------------
     def __init__(self):
         self.books = None
         self.vectorizer = None
@@ -14,12 +16,12 @@ class ContentBasedRecommender:
         self.title_to_index = None
 
 
+    # -----------------------------Build one text per book------------------------------------------
     @staticmethod
     def build_text(books):
         """
-        This method doesn't need access to the recommender object or its class, 
-        it is an independent utility and we define it as a static method. 
-        Combine title (twice), author and publisher into one text per book. return a list of strings.
+        Combine title (twice), author and publisher into one text per book. Returns a list of strings.
+        Static method, because it does not use the recommender object.
         """
         title = books["Book-Title"].fillna("")
         author = books["Book-Author"].fillna("")
@@ -27,6 +29,7 @@ class ContentBasedRecommender:
         return (title + " " + title + " " + author + " " + publisher).tolist()
 
 
+    # -----------------------------Fit: TF-IDF vectors----------------------------------------------
     def fit(self, books):
         """
         Turn string list per book (title + title + author + publisher) into TF-IDF numbers/vectors.
@@ -37,14 +40,15 @@ class ContentBasedRecommender:
             raise ValueError(f"Books data is missing columns: {missing}")
 
         self.books = books.reset_index(drop=True)
-        # stop_words="english": removes common English words(“the”, “and”, “of”,...)
+        # stop_words="english": removes common English words ("the", "and", "of", ...)
         # min_df=2: ignore words that appear in only one book. 
         self.vectorizer = TfidfVectorizer(stop_words="english", min_df=2)        
         book_texts = self.build_text(self.books)                    # string list per book (title twice + author + publisher)
         self.vectorizer.fit(book_texts)                             # learn vocabulary and IDF values
         self.tfidf_matrix = self.vectorizer.transform(book_texts)   # convert texts to vectors. matrix is stored in sparse form(only non-zero values)
-
-        # create a dictionary mapping Lowercased titles. Each key is a cleaned title and each value is the row number of that book. 
+        # The result is a matrix: each row represents a book, each column represents a word, and the value in each cell is the TF-IDF weight of that word in that book.
+        
+        # create a dictionary title_to_index of books.
         # " ".join(...split()) also turns multiple spaces inside the title into one space.
         self.title_keys = [" ".join(str(t).strip().lower().split()) for t in self.books["Book-Title"]]
         self.title_to_index = {}
@@ -54,8 +58,9 @@ class ContentBasedRecommender:
         return self
 
 
+    # -----------------------------Find a book by title---------------------------------------------
     def find_book_index(self, title):
-        """Row number of a book: return the index of the book with the exact title match, otherwise the partial match will be used."""
+        """return the index of the book with the exact title match, otherwise the partial match will be used."""
         if title is None:
             return None
         
@@ -80,12 +85,13 @@ class ContentBasedRecommender:
         return None
 
 
+    # -----------------------------Recommend similar books------------------------------------------
     def recommend(self, title, top_k=TOP_K):
         """
         Returns the books most similar to the given title, best first.
         Returns an empty list if the title is not in the catalogue.
-        title is what the user typed. It can be partial, in other capitalization, or with extra spaces. 
-        so we need to get the full cleaned title of the matched query book with "query_title".
+        title: the text the user typed. It can be partial, in other capitalization, or with extra spaces,
+        so the full cleaned title of the matched book is taken from "query_title".
         """
         if (self.tfidf_matrix is None or self.title_keys is None or self.books is None):
             raise RuntimeError("The recommender has not been fitted. Call fit() before recommend().")
@@ -93,7 +99,7 @@ class ContentBasedRecommender:
         if top_k <= 0:
             raise ValueError("top_k must be greater than zero.")
 
-        # find the index of the book that we want to find similar books for it.
+        # index of the query book
         index = self.find_book_index(title)
         if index is None:
             return []
@@ -109,14 +115,14 @@ class ContentBasedRecommender:
         query_title = self.title_keys[index]   
         seen_titles = {query_title}
 
-        # Walk through the books from most to least similar. Skip the query book and any books that have already been seen. Stop when we have enough results or when the similarity is zero or negative.
+        # Go through the books from most to least similar and skip the query book and titles already added.
         results = []
         for i in ranked_indexes:
-            # Stop the loop when you have enough results (top_k), or when the current book has no similarity at all (0)
+            # Stop at top_k results, or when the current book has no similarity at all (0)
             if len(results) == top_k or similarity_scores[i] <= 0:
                 break
 
-            # If this book’s title was already used (the query itself, or an edition already chosen), skip it.
+            # Skip titles already used (the query itself, or another edition already added).
             if self.title_keys[i] in seen_titles:
                 continue
             
@@ -136,6 +142,7 @@ class ContentBasedRecommender:
         return results
 
 
+    # -----------------------------Save model-------------------------------------------------------
     def save(self, file_path):
         """Save the fitted recommender to a file."""
         if self.tfidf_matrix is None:
@@ -144,6 +151,7 @@ class ContentBasedRecommender:
         joblib.dump(self, file_path)
 
 
+    # -----------------------------Load model-------------------------------------------------------
     @staticmethod
     def load(path):
         """Load a previously saved recommender object from a file."""

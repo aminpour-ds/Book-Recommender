@@ -7,6 +7,7 @@ from src.recommenders.popularity import PopularityRecommender
 from src.recommenders.collaborative import CollaborativeRecommender
 
 
+# -----------------------------Load models at startup-----------------------------------------------
 # Startup function. FastAPI calls this function once when the server starts.
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -23,6 +24,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
+# -----------------------------Request schema-------------------------------------------------------
 # defines what JSON the client must send to the API when requesting recommendations.
 class RecommendationRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True) # setting for cleanup the string_input inside the request model not with strip()
@@ -31,6 +33,7 @@ class RecommendationRequest(BaseModel):
     top_k: int = Field(default=5, ge=1, le=50)
 
 
+# -----------------------------Response schema: one book--------------------------------------------
 # The shape of one result of a list of recommendations. 
 class BookRecommendation(BaseModel):
     ISBN: str
@@ -43,6 +46,7 @@ class BookRecommendation(BaseModel):
     rating_count: int | None = None
 
 
+# -----------------------------Response schema------------------------------------------------------
 # The shape of the JSON response returned by the API when recommendations are requested.
 class RecommendationResponse(BaseModel):
     query: str | None
@@ -52,6 +56,7 @@ class RecommendationResponse(BaseModel):
     message: str | None = None
     recommendations: list[BookRecommendation]
 
+# -----------------------------FastAPI app----------------------------------------------------------
 # Creating the app on "/docs". The FastAPI app instance/The main entry point for the API.
 app = FastAPI(
     title="Book Recommender API",
@@ -61,7 +66,7 @@ app = FastAPI(
 )
 
 
-# Endpoints
+# -----------------------------Endpoint: API information--------------------------------------------
 @app.get("/")
 def root():
     """Return basic API information."""
@@ -71,11 +76,11 @@ def root():
     }
 
 
-# Health-check endpoint are used by Docker and returns 200 if the API is running and the model is loaded.
+# -----------------------------Endpoint: health check-----------------------------------------------
 @app.get("/health")
 def health(request: Request):
     """
-    Health-check endpoint. The health response becomes with "model_loaded": true if the models are loaded and "status": "ok".
+    Health check: returns "status": "ok" and "model_loaded": true when all three models are loaded.
     """
     return {
         "status": "ok",
@@ -87,6 +92,7 @@ def health(request: Request):
     }
 
 
+# -----------------------------Convert results to the API response----------------------------------
 def build_API_recommendations(recommendations, source):
     """
     Convert recommendation results to the API response shape.
@@ -131,6 +137,7 @@ def build_API_recommendations(recommendations, source):
     return result
 
 
+# -----------------------------Endpoint: recommendations--------------------------------------------
 @app.post("/recommend", response_model=RecommendationResponse)
 def recommend(payload: RecommendationRequest, request: Request):
     """
@@ -181,7 +188,7 @@ def recommend(payload: RecommendationRequest, request: Request):
             recommendations=build_API_recommendations(recommendations, source="collaborative"),
         )
 
-    # If we reach this point, it means that the title exists. We can provide content-based recommendations.
+    # The title exists here, so content-based recommendations are used.
     recommendations = content_model.recommend(title=payload.title, top_k=payload.top_k)
     # create the response object with the original query and the list of recommendations.
     return RecommendationResponse(

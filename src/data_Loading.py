@@ -6,6 +6,7 @@ from src.config import Ratings, Users, Books
 import pandas as pd
 
 
+# -----------------------------Read one CSV file----------------------------------------------------
 def read_csv_file(file_path):
     """
     Read the raw data from CSV files and return as pandas DataFrames.
@@ -18,6 +19,7 @@ def read_csv_file(file_path):
     return dataframe
 
 
+# -----------------------------Load all raw data----------------------------------------------------
 def load_data():
     """
     Load all data.
@@ -27,7 +29,6 @@ def load_data():
     ratings_df = read_csv_file(Ratings)
 
     return users_df, books_df, ratings_df
-
 
 
 if __name__ == "__main__":

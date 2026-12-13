@@ -28,10 +28,10 @@ Training (stochastic gradient descent):
 4. Move the bias and both vectors a small step in the direction that makes the error smaller.
 5. Repeat for several epochs.
 
-Why implicit and not predicting the rating (explicit)? A model that predicts the rating gives
-the highest scores to books that only 2-3 people read and all rated 10. The offline evaluation
-showed that it almost never finds the books the user really chose next. Predicting "read or
-not read" fixes this and is how recommender systems are usually trained in practice.
+Implicit feedback instead of rating prediction (explicit feedback):
+a model that predicts the rating gives the highest scores to books that only 2-3 people read
+and all rated 10. In the offline evaluation such a model almost never found the books the
+user chose next. Predicting "read or not read" avoids this problem.
 """
 
 import joblib
@@ -40,19 +40,22 @@ import pandas as pd
 from src.config import TOP_K
 
 
+# -----------------------------Sigmoid function-----------------------------------------------------
 def sigmoid(x):
     """Turn any number into a value between 0 and 1. Clipping avoids overflow in np.exp."""
     return 1.0 / (1.0 + np.exp(-np.clip(x, -30, 30)))
 
 
+# -----------------------------Collaborative filtering recommender----------------------------------
 class CollaborativeRecommender:
     """Recommend books to a known user with implicit matrix factorization trained with SGD."""
 
+    # -----------------------------Initialize hyperparameters---------------------------------------
     def __init__(self, n_factors=32, n_epochs=20, learning_rate=0.05, regularization=0.01,
                  n_negatives=8, use_rating_weight=True, batch_size=512, random_state=42):
 
         self.n_factors = n_factors                  # length of each embedding vector (how many hidden taste dimensions)
-        self.n_epochs = n_epochs                    # how many times we go over all training data
+        self.n_epochs = n_epochs                    # number of passes over all training data
         self.learning_rate = learning_rate          # size of each correction step
         self.regularization = regularization        # penalty for big values, keeps embeddings small and prevents overfitting
         self.n_negatives = n_negatives              # random "not read" books per "read" book
@@ -60,7 +63,7 @@ class CollaborativeRecommender:
         self.batch_size = batch_size                # number of examples corrected together in one step
         self.random_state = random_state
 
-        # Filled by fit(). Empty placeholders (not None) so the type checker knows the real types.
+        # Set in fit(). Empty arrays/dicts at the start instead of None.
         self.book_bias: np.ndarray = np.empty(0)
         self.user_factors: np.ndarray = np.empty((0, n_factors))  # matrix P: one row (embedding) per user
         self.book_factors: np.ndarray = np.empty((0, n_factors))  # matrix Q: one row (embedding) per book
@@ -73,12 +76,14 @@ class CollaborativeRecommender:
         self.training_history: list[dict] = []           # average training loss after every epoch
 
 
+    # -----------------------------Check if fitted--------------------------------------------------
     @property
     def is_fitted(self):
         """True once fit() has filled the embedding matrices."""
         return self.user_factors.size > 0
 
 
+    # -----------------------------Hyperparameters for logging--------------------------------------
     def get_params(self):
         """The training settings (hyperparameters), used for experiment logging."""
         return {
@@ -93,11 +98,13 @@ class CollaborativeRecommender:
         }
 
 
+    # -----------------------------Normalize user ID------------------------------------------------
     @staticmethod
     def normalize_user_id(user_id):
         return str(user_id).strip()
 
 
+    # -----------------------------Fit: train embeddings with SGD-----------------------------------
     def fit(self, ratings, books):
         """
         Learn user and book embeddings from the ratings table.
@@ -146,7 +153,7 @@ class CollaborativeRecommender:
         self.books = books.set_index("ISBN").loc[isbns].reset_index()
         self.title_keys = [" ".join(str(t).strip().lower().split()) for t in self.books["Book-Title"]]
 
-        # Remember which books each user has already rated, so we never recommend them again.
+        # Books each user has already rated. These books are excluded from the recommendations.
         rated_lists: dict[int, list[int]] = {}
         for user_row, book_row in zip(user_rows, book_rows):
             rated_lists.setdefault(int(user_row), []).append(int(book_row))
@@ -166,7 +173,7 @@ class CollaborativeRecommender:
 
         for epoch in range(1, self.n_epochs + 1):
             # Every epoch: all positives (target 1) + new random negatives (target 0) for the same users.
-            # A random book can, rarely, be one the user has read; with ~9,000 books this is a small noise.
+            # A random negative book can sometimes be a book the user has read (small noise with ~9,000 books).
             negative_users = np.tile(user_rows, self.n_negatives)
             negative_books = rng.integers(0, n_books, size=n_positives * self.n_negatives)
 
@@ -204,6 +211,7 @@ class CollaborativeRecommender:
         return self
 
 
+    # -----------------------------Check known user-------------------------------------------------
     def is_known_user(self, user_id):
         """True if the user was in the training data (the model has an embedding for them)."""
         if not self.is_fitted:
@@ -213,6 +221,7 @@ class CollaborativeRecommender:
         return self.normalize_user_id(user_id) in self.user_to_index
 
 
+    # -----------------------------Predict match score----------------------------------------------
     def predict(self, user_id, isbn):
         """Match score (0-1) of one user for one book. None if user or book is unknown."""
         if not self.is_fitted:
@@ -226,6 +235,7 @@ class CollaborativeRecommender:
         return float(sigmoid(self.book_bias[book_row] + self.book_factors[book_row] @ self.user_factors[user_row]))
 
 
+    # -----------------------------Recommend books for a user---------------------------------------
     def recommend(self, user_id, top_k=TOP_K, exclude_isbns=None):
         """
         Return the top_k books with the highest match score for this user, best first.
@@ -284,6 +294,7 @@ class CollaborativeRecommender:
         return results
 
 
+    # -----------------------------Save model-------------------------------------------------------
     def save(self, file_path):
         """Save the fitted recommender to a file."""
         if not self.is_fitted:
@@ -292,6 +303,7 @@ class CollaborativeRecommender:
         joblib.dump(self, file_path)
 
 
+    # -----------------------------Load model-------------------------------------------------------
     @staticmethod
     def load(path):
         """Load a previously saved collaborative recommender object from a file."""

@@ -1,15 +1,18 @@
 import joblib
 from src.config import TOP_K
 
+# -----------------------------Popularity recommender-----------------------------------------------
 class PopularityRecommender:
     """Recommend books according to their number of ratings."""
 
+    # -----------------------------Initialize-------------------------------------------------------
     def __init__(self):
         self.popular_books = None
 
+    # -----------------------------Fit: rank books by popularity------------------------------------
     def fit(self, ratings, books):
         """
-        Books are ranked by number of ratings. When two books have the same
+        Books are ranked by number of ratings and average_rating. When two books have the same
         number of ratings, the one with the higher average rating comes first,
         and then the title (A to Z) is used to keep the order.
         """
@@ -36,6 +39,7 @@ class PopularityRecommender:
         return self
 
 
+    # -----------------------------Recommend the most popular books---------------------------------
     def recommend(self, top_k=TOP_K):
         """
         Return the most popular top_k books.
@@ -56,6 +60,7 @@ class PopularityRecommender:
         return recommendations[["ISBN", "Book-Title", "Book-Author", "Image-URL-M" , "rating_count", "average_rating"]].to_dict(orient="records")
 
 
+    # -----------------------------Save model-------------------------------------------------------
     def save(self, file_path):
         """Save the Popularity Recommender to a file."""
         if self.popular_books is None:
@@ -64,6 +69,7 @@ class PopularityRecommender:
         joblib.dump(self, file_path)
 
 
+    # -----------------------------Load model-------------------------------------------------------
     @staticmethod
     def load(path):
         """Load a previously saved popularity recommender object from a file."""
