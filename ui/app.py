@@ -3,6 +3,7 @@ import streamlit as st
 from src.config import API_URL
 
 
+# -----------------------------UI settings----------------------------------------------------------
 # A readable explanation for each model name ("source") that the API returns.
 SOURCE_LABELS = {
     "collaborative": "Personalized for you (readers with a taste like yours liked these books)",
@@ -17,8 +18,8 @@ COVER_WIDTH = 70
 # Images smaller than 1,000 bytes are treated as invalid.
 MIN_COVER_BYTES = 1000
 
-# Amazon may reject requests that do not look like a browser. so we add User-Agent header 
-# to the "get" http request and send for Amazon's image server.
+# Amazon may reject requests that do not look like a browser, so a browser User-Agent header
+# is added to the http "get" request to Amazon's image server.
 COVER_HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -27,21 +28,18 @@ COVER_HEADERS = {
 }
 
 
-
+# -----------------------------Download book cover--------------------------------------------------
 # Streamlit decorator tells Streamlit to cache the function's returned data.
 @st.cache_data(show_spinner=False, ttl=3600)
 def resolve_cover(url):
     """
-    Return image bytes from Amazon's image server to display for a book cover.
+    Download a book cover from Amazon's image server and return the image bytes.
 
-    url: is the book's image link that is downloadable from Amazon's image server.
+    url: the book's image link (Image-URL-M).
 
-    'requests.get': opens the url link, so Amazon receives the request and sends the image 
-    bytes back. The FastAPI is not involved at all. This is why the User-Agent header 
-    matters here: Amazon is the server that decides whether to accept the request.
-
-    Here the URL is downloaded and checked to be a real image. If the URL is empty, unreachable, 
-    an error, or the tiny "missing" pixel, the placeholder image from make_placeholder() is returned instead.
+    requests.get() sends the request directly to Amazon, FastAPI is not involved.
+    Returns None if the URL is empty, unreachable, an error, or the tiny "missing" pixel,
+    then the UI shows "No cover" instead.
     """
     if not url:
         return None
@@ -63,7 +61,7 @@ def resolve_cover(url):
     return response.content
 
 
-
+# -----------------------------Request recommendations from the API---------------------------------
 def get_recommendations(user_id, title, top_k):
     """
     Ask the backend for top_k recommendations. The backend chooses the model from user_id and title. 
@@ -83,7 +81,7 @@ def get_recommendations(user_id, title, top_k):
     return response.json(), None    
 
 
-
+# -----------------------------Show recommendations-------------------------------------------------
 def show_recommendations(data):
     """
     Display the recommendation Books.
@@ -118,8 +116,9 @@ def show_recommendations(data):
             st.write(f"by {book['author']}")
             if book.get("similarity") is not None:
                 st.write(f"Similarity: {book['similarity']:.4f}") # :.4f formats it as a decimal number
+            # Only the popularity model fills this field, with the book's average rating.
             if book.get("predicted_rating") is not None:
-                st.write(f"Predicted rating: {book['predicted_rating']:.2f}/10")
+                st.write(f"Average rating: {book['predicted_rating']:.2f}/10")
             if book.get("score") is not None:
                 st.write(f"Match score: {book['score']:.0%}")  # 0.83 is shown as 83%
             if book.get("rating_count") is not None:
@@ -128,10 +127,7 @@ def show_recommendations(data):
         st.divider()     # Displays a horizontal dividing line after each recommendation for separating the books.
 
 
-
-# ---------------------------------------------------------------------------
-# Page layout.
-# ---------------------------------------------------------------------------
+# -----------------------------Page layout----------------------------------------------------------
 st.set_page_config(page_title="Book Recommender", layout="centered")
 
 st.title("Book Recommender")

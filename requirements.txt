@@ -1,16 +1,21 @@
-pandas
-numpy
+# Pinned versions, so the local PC and the Docker image (cluster) install the same libraries.
+# Tested with Python 3.14 (the Dockerfile uses python:3.14-slim).
+# To upgrade: change a version here, reinstall, and retrain the models (python -m src.train_models),
+# because the saved .joblib models must be loaded with the same scikit-learn version.
+pandas==3.0.3
+numpy==2.4.6
 # For the machine learning model
-scikit-learn
-joblib
+scikit-learn==1.9.0
+joblib==1.5.3
 # For the FastAPI backend
-fastapi
-uvicorn[standard]
+fastapi==0.139.0
+uvicorn[standard]==0.47.0
 # Build the Streamlit UI
-requests
-streamlit
-Pillow
+requests==2.32.5
+streamlit==1.57.0
+Pillow==12.1.1
 # Charts
-matplotlib
-ranx
-wandb
+matplotlib==3.10.9
+# Evaluation and experiment logging
+ranx==0.3.21
+wandb==0.28.0
