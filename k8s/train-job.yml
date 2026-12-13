@@ -20,7 +20,7 @@ spec:
 
       containers:
         - name: book-recommender
-          image: miam7692/book-recommender:latest
+          image: miam769240/book-recommender:latest
           imagePullPolicy: Always
           securityContext:
             runAsUser: 0

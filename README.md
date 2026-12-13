@@ -194,8 +194,8 @@ The runs appear in the `book-recommender` project.
 The Docker image runs the full pipeline: data cleaning, training, then evaluation with W&B logging.
 
 ```powershell
-docker build -t miam7692/book-recommender:latest .
-docker push miam7692/book-recommender:latest
+docker build -t miam769240/book-recommender:latest .
+docker push miam769240/book-recommender:latest
 kubectl apply -f k8s/train-job.yml
 ```
 
