@@ -1,0 +1,56 @@
+# Demo pod: serves the trained models (FastAPI + Streamlit) from dsw-pvc.
+# It does NOT retrain; it only reads models/ and reports/ written by train-job.yml.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: book-recommender-demo
+  labels:
+    app: book-recommender-demo
+spec:
+  restartPolicy: Never
+
+  # same node as dsw-deployment, because dsw-pvc can only be used on one node
+  affinity:
+    podAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchLabels:
+              app: dsw-deployment
+          topologyKey: kubernetes.io/hostname
+
+  containers:
+    - name: book-recommender
+      image: miam769240/book-recommender:latest
+      imagePullPolicy: Always
+      securityContext:
+        runAsUser: 0
+      # start the API in the background, then the UI in the foreground
+      command: ["sh", "-c"]
+      args:
+        - >
+          uvicorn api.main:app --host 0.0.0.0 --port 8000 &
+          python -m streamlit run ui/app.py --server.address 0.0.0.0 --server.port 8501 --server.headless true
+      ports:
+        - containerPort: 8000
+        - containerPort: 8501
+      resources:
+        requests:
+          cpu: 500m
+          memory: 1Gi
+        limits:
+          cpu: "1"
+          memory: 2Gi
+      volumeMounts:
+        - name: storage
+          mountPath: /app/models
+          subPath: book-recommender/models
+          readOnly: true
+        - name: storage
+          mountPath: /app/reports
+          subPath: book-recommender/reports
+          readOnly: true
+
+  volumes:
+    - name: storage
+      persistentVolumeClaim:
+        claimName: dsw-pvc

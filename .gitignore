@@ -40,3 +40,6 @@ Thumbs.db
 .tours/
 # Cluster results
 cluster_results/
+
+# Training log from the cluster job
+train-job.log
